@@ -1,0 +1,635 @@
+<!DOCTYPE html>
+<html lang="zh"><head><meta charset="utf-8"><title>帕啦嘞噜 VJ</title>
+<!--FONTS-->
+<style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block;width:100vw;height:56.25vw;max-height:100vh;max-width:177.78vh;margin:auto}</style>
+</head><body><canvas id="c" width="1920" height="1080"></canvas>
+<!--SONG-->
+<script>
+'use strict';
+const W = 1920, H = 1080, TAU = Math.PI * 2;
+const cv = document.getElementById('c'), x = cv.getContext('2d');
+const S = window.SONG;
+const IMG = {}; for (const [k, v] of Object.entries(window.IMGSRC || {})) { const im = new Image(); im.src = v; IMG[k] = im; }
+function drawImg(k, cx, cy, h, a = 1, rot = 0) { const im = IMG[k]; if (!im || !im.naturalWidth || a <= .01) return; const w = h * im.naturalWidth / im.naturalHeight;
+  x.save(); x.globalAlpha = a; x.translate(cx, cy); x.rotate(rot); x.drawImage(im, -w / 2, -h / 2, w, h); x.restore(); }
+const F_MAIN = "'Douyin Sans','Noto Sans SC',sans-serif", F_ROUND = "'MaokenZhuyuanTi','Douyin Sans',sans-serif";
+const PINK = '#ff5fae', PINK2 = '#ff9ad5', CYAN = '#5fe6ff', LILAC = '#a98bff', DEEP = '#5b2ca8', YEL = '#ffe66b', WHITE = '#ffffff';
+const RAINBOW = ['#ff6fa8', '#ffa36b', '#ffe66b', '#7ee8a0', '#5fd2ff', '#a98bff'];
+/* ---------- helpers ---------- */
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const eOut = p => 1 - Math.pow(1 - p, 3);
+const eIn = p => p * p * p;
+const eBack = p => { const c = 2.2; return 1 + (c + 1) * Math.pow(p - 1, 3) + c * Math.pow(p - 1, 2); };
+const eElastic = p => p <= 0 ? 0 : p >= 1 ? 1 : Math.pow(2, -9 * p) * Math.sin((p * 10 - .75) * TAU / 3) + 1;
+const sstep = (a, b, v) => { const t = clamp((v - a) / (b - a)); return t * t * (3 - 2 * t); };
+const hash = (...a) => { let h = 2166136261; for (const v of a) { h ^= Math.floor(v * 1000) | 0; h = Math.imul(h, 16777619); } return ((h >>> 0) % 100000) / 100000; };
+/* ---------- beat clock ---------- */
+const B = S.beats;
+function beatAt(t) {
+  if (t < B[0]) return (t - B[0]) / (B[1] - B[0]);
+  let lo = 0, hi = B.length - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (B[m] <= t) lo = m; else hi = m - 1; }
+  const nx = B[lo + 1] ?? B[lo] + (B[lo] - B[lo - 1]); return lo + (t - B[lo]) / (nx - B[lo]);
+}
+/* ---------- text primitives ---------- */
+function font(sz, fam = F_MAIN, w = '') { x.font = `${w} ${sz}px ${fam}`; }
+// pop-style glyph: 3D extrusion + chromatic cyan offset + white outline + gradient fill
+function glyph(ch, cx, cy, sz, o = {}) {
+  const { fill = [PINK, PINK2], ext = DEEP, depth = .07, outline = WHITE, chroma = 1, alpha = 1, fam = F_MAIN, rot = 0, sx = 1, sy = 1 } = o;
+  if (alpha <= .01 || sz < 1) return;
+  x.save(); x.translate(cx, cy); x.rotate(rot); x.scale(sx, sy); x.globalAlpha = alpha;
+  font(sz, fam); x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineJoin = 'round';
+  const d = sz * depth, n = Math.max(2, Math.round(d / 2));
+  // extrusion
+  x.fillStyle = ext; x.strokeStyle = ext; x.lineWidth = sz * .16;
+  for (let i = n; i >= 1; i--) { const k = d * i / n; x.strokeText(ch, k * .6, k); x.fillText(ch, k * .6, k); }
+  // chromatic offset ghost
+  if (chroma > 0) { x.globalAlpha = alpha * .75 * chroma; x.fillStyle = CYAN; x.strokeStyle = CYAN; x.lineWidth = sz * .16; x.strokeText(ch, -sz * .055, -sz * .035); x.globalAlpha = alpha; }
+  x.strokeStyle = outline; x.lineWidth = sz * .14; x.strokeText(ch, 0, 0);
+  const g = x.createLinearGradient(0, -sz * .5, 0, sz * .5); g.addColorStop(0, fill[0]); g.addColorStop(1, fill[1]);
+  x.fillStyle = g; x.fillText(ch, 0, 0);
+  // gloss
+  x.globalAlpha = alpha * .35; x.fillStyle = '#fff'; x.save(); x.beginPath(); x.rect(-sz, -sz * .5, sz * 2, sz * .38); x.clip(); x.fillText(ch, 0, 0); x.restore();
+  x.restore();
+}
+function flatText(s, cx, cy, sz, col, o = {}) {
+  const { align = 'center', fam = F_MAIN, alpha = 1, stroke = null, sw = .12, rot = 0, ls = 0 } = o;
+  if (alpha <= .01) return;
+  x.save(); x.translate(cx, cy); x.rotate(rot); x.globalAlpha = alpha; font(sz, fam); x.textAlign = align; x.textBaseline = 'middle';
+  if (ls) x.letterSpacing = ls + 'px';
+  if (stroke) { x.lineJoin = 'round'; x.strokeStyle = stroke; x.lineWidth = sz * sw; x.strokeText(s, 0, 0); }
+  x.fillStyle = col; x.fillText(s, 0, 0); x.restore();
+}
+function star4(cx, cy, r, col, a = 1, rot = 0) {
+  if (a <= .01) return;
+  x.save(); x.translate(cx, cy); x.rotate(rot); x.globalAlpha = a; x.fillStyle = col; x.beginPath();
+  for (let i = 0; i < 8; i++) { const ang = i * Math.PI / 4, rr = i % 2 ? r * .28 : r; x.lineTo(Math.cos(ang) * rr, Math.sin(ang) * rr); }
+  x.closePath(); x.fill(); x.restore();
+}
+function softStar(cx, cy, r, col, a = 1, rot = 0, glow = 0) {
+  if (a <= .01 || r < .5) return;
+  x.save(); x.translate(cx, cy); x.rotate(rot); x.globalAlpha = a; x.fillStyle = col; x.strokeStyle = col; x.lineJoin = 'round'; x.lineWidth = r * .22;
+  if (glow) { x.shadowColor = col; x.shadowBlur = r * glow; }
+  x.beginPath(); const k = r * .16;
+  x.moveTo(0, -r); x.quadraticCurveTo(k, -k, r, 0); x.quadraticCurveTo(k, k, 0, r); x.quadraticCurveTo(-k, k, -r, 0); x.quadraticCurveTo(-k, -k, 0, -r);
+  x.closePath(); x.fill(); x.stroke(); x.restore();
+}
+function halftone(cx, cy, R, sp, col, a, rmax) { // radial halftone blob
+  x.save(); x.globalAlpha = a; x.fillStyle = col;
+  for (let gy = -R; gy <= R; gy += sp) for (let gx = -R; gx <= R; gx += sp) {
+    const ox = gx + ((Math.round(gy / sp) % 2) ? sp / 2 : 0), d = Math.hypot(ox, gy) / R; if (d >= 1) continue;
+    const r = rmax * (1 - d) ** 1.2; if (r < .6) continue; x.beginPath(); x.arc(cx + ox, cy + gy, r, 0, TAU); x.fill();
+  }
+  x.restore();
+}
+function softNote(cx, cy, r, col, kind) {
+  x.save(); x.translate(cx, cy); x.fillStyle = col; x.strokeStyle = col; x.lineCap = 'round'; x.lineJoin = 'round';
+  x.shadowColor = col; x.shadowBlur = r * .9;
+  x.save(); x.rotate(-.38); x.beginPath(); x.ellipse(0, 0, r, r * .72, 0, 0, TAU); x.fill(); x.restore();
+  x.lineWidth = r * .26; x.beginPath(); x.moveTo(r * .82, -r * .15); x.lineTo(r * .82, -r * 3.1); x.stroke();
+  if (kind === 1) { x.beginPath(); x.moveTo(r * .82, -r * 3.1); x.bezierCurveTo(r * 1.9, -r * 2.6, r * 2.1, -r * 1.9, r * 1.5, -r * 1.3); x.stroke(); }
+  if (kind === 2) { x.beginPath(); x.ellipse(r * 2.6, -r * .4, r, r * .72, -.38, 0, TAU); x.fill(); x.beginPath(); x.moveTo(r * 3.4, -r * .55); x.lineTo(r * 3.4, -r * 3.4); x.stroke(); x.lineWidth = r * .5; x.beginPath(); x.moveTo(r * .82, -r * 3.0); x.lineTo(r * 3.4, -r * 3.3); x.stroke(); }
+  x.restore();
+}
+const LANT = [['#ffc2dc', '#ff8fbf'], ['#fff1b8', '#ffd36b'], ['#cdeeff', '#7fd0ff'], ['#e4d8ff', '#b48cff'], ['#c9f5e4', '#7fdcb8'], ['#ffd9c2', '#ffab7a']];
+function paperLantern(cx, cy, r, ci, glow = .5, rot = 0) {
+  const [c0, c1] = LANT[ci % LANT.length];
+  x.save(); x.translate(cx, cy); x.rotate(rot);
+  if (glow > 0) { const rg = x.createRadialGradient(0, 0, 0, 0, 0, r * 2.2); rg.addColorStop(0, `rgba(255,240,200,${.35 * glow})`); rg.addColorStop(1, 'rgba(255,240,200,0)'); x.fillStyle = rg; x.fillRect(-r * 2.2, -r * 2.2, r * 4.4, r * 4.4); }
+  const g = x.createRadialGradient(-r * .3, -r * .3, r * .1, 0, 0, r * 1.05); g.addColorStop(0, '#ffffff'); g.addColorStop(.45, c0); g.addColorStop(1, c1);
+  x.fillStyle = g; x.beginPath(); x.ellipse(0, 0, r, r * .92, 0, 0, TAU); x.fill();
+  x.strokeStyle = 'rgba(255,255,255,.55)'; x.lineWidth = Math.max(1.5, r * .05);
+  for (let k = -2; k <= 2; k++) { x.beginPath(); x.ellipse(0, 0, r * Math.cos(k * .55) , r * .92, 0, 0, TAU); x.stroke(); }
+  x.fillStyle = '#c98bb0'; x.fillRect(-r * .38, -r * 1.02, r * .76, r * .16); x.fillRect(-r * .38, r * .86, r * .76, r * .16);
+  x.restore();
+}
+// garland of paper lanterns hanging across the top, swaying with the beat
+function garland(b, y0, sag, n, glow = .4, seed = 0) {
+  const sw = Math.sin(TAU * b / 8 + seed) * .06;
+  x.save(); x.strokeStyle = 'rgba(160,110,150,.55)'; x.lineWidth = 3; x.beginPath();
+  for (let i = 0; i <= 40; i++) { const u = i / 40; x.lineTo(-40 + (W + 80) * u, y0 + sag * 4 * u * (1 - u)); } x.stroke(); x.restore();
+  for (let i = 0; i < n; i++) { const u = (i + .5) / n, px = -40 + (W + 80) * u, py = y0 + sag * 4 * u * (1 - u);
+    const r = 34 + 6 * ((i * 7) % 3), rot = sw * Math.sin(i * 1.7 + 1);
+    x.save(); x.translate(px, py); x.rotate(rot); x.strokeStyle = 'rgba(160,110,150,.55)'; x.lineWidth = 2; x.beginPath(); x.moveTo(0, 0); x.lineTo(0, 14); x.stroke();
+    paperLantern(0, 14 + r, r, i + seed, glow); x.restore(); }
+}
+function plum(cx, cy, r, col, a = 1, rot = 0) {
+  x.save(); x.translate(cx, cy); x.rotate(rot); x.globalAlpha = a; x.fillStyle = col;
+  for (let i = 0; i < 5; i++) { const an = i * TAU / 5 - Math.PI / 2; x.beginPath(); x.arc(Math.cos(an) * r * .55, Math.sin(an) * r * .55, r * .48, 0, TAU); x.fill(); }
+  x.fillStyle = '#fff6c8'; x.beginPath(); x.arc(0, 0, r * .28, 0, TAU); x.fill(); x.restore();
+}
+// soft pastel firework (dotted ring) as a pure function of age
+function pastelFW(cx, cy, age, R, col) {
+  if (age < 0 || age > 1.6) return; const e = eOut(clamp(age / 1.1)), a = 1 - sstep(.7, 1.6, age);
+  for (let ring = 0; ring < 2; ring++) { const n = ring ? 14 : 22, rr = R * e * (ring ? .55 : 1);
+    for (let i = 0; i < n; i++) { const an = i * TAU / n + ring * .2, px = cx + Math.cos(an) * rr, py = cy + Math.sin(an) * rr + age * age * 18;
+      x.globalAlpha = a * .85; x.fillStyle = ring ? '#ffffff' : col; x.beginPath(); x.arc(px, py, (ring ? 4 : 6) * (1 - age * .35), 0, TAU); x.fill(); } }
+  x.globalAlpha = 1;
+}
+function furin(cx, cy, b, s = 1) {
+  const sw = Math.sin(TAU * b / 4) * .12;
+  x.save(); x.translate(cx, cy); x.scale(s, s); x.strokeStyle = 'rgba(160,110,150,.6)'; x.lineWidth = 2; x.beginPath(); x.moveTo(0, -200); x.lineTo(0, 0); x.stroke();
+  x.rotate(sw * .4);
+  const g = x.createLinearGradient(0, 0, 0, 70); g.addColorStop(0, 'rgba(255,255,255,.95)'); g.addColorStop(1, 'rgba(205,238,255,.85)');
+  x.fillStyle = g; x.beginPath(); x.moveTo(-38, 62); x.quadraticCurveTo(-40, 0, 0, 0); x.quadraticCurveTo(40, 0, 38, 62); x.closePath(); x.fill();
+  x.strokeStyle = '#9fd8ff'; x.lineWidth = 3; x.stroke();
+  plum(-12, 30, 12, '#ff9bc4', 1); plum(14, 42, 9, '#ffb3d1', 1);
+  x.rotate(sw); x.strokeStyle = 'rgba(160,110,150,.6)'; x.beginPath(); x.moveTo(0, 62); x.lineTo(0, 100); x.stroke();
+  x.fillStyle = '#ffd6ea'; rrect(-16, 100, 32, 84, 6); x.fill(); x.strokeStyle = '#ff9bc4'; x.lineWidth = 2; rrect(-16, 100, 32, 84, 6); x.stroke();
+  x.restore();
+}
+function logoBadge(a = 1) { drawImg('logoC', 150, 82, 112, a); }
+function heart(cx, cy, r, col, a = 1, rot = 0) {
+  x.save(); x.translate(cx, cy); x.rotate(rot); x.scale(r / 16, r / 16); x.globalAlpha = a; x.fillStyle = col; x.beginPath();
+  x.moveTo(0, 6); x.bezierCurveTo(-16, -6, -8, -18, 0, -8); x.bezierCurveTo(8, -18, 16, -6, 0, 6); x.fill(); x.restore();
+}
+function rrect(px, py, w, h, r) { x.beginPath(); x.roundRect(px, py, w, h, r); }
+function crosses(px, py, n, sz, col, a) { flatText('×'.repeat(n), px, py, sz, col, { align: 'left', alpha: a, ls: 2 }); }
+/* ---------- backgrounds (each loops seamlessly every LOOP beats) ---------- */
+const LOOP = 16;
+function bgDots(b, p, beatK) {
+  const g = x.createLinearGradient(0, 0, W, H); g.addColorStop(0, '#ffd3ea'); g.addColorStop(1, '#ffeef8');
+  x.fillStyle = g; x.fillRect(0, 0, W, H);
+  // diagonal polka dots, scrolling exactly 2 cells per loop
+  const sp = 96, off = p * sp * 2, pulse = Math.exp(-beatK * 5);
+  for (let gy = -2; gy < H / sp + 3; gy++) for (let gx = -2; gx < W / sp + 3; gx++) {
+    const px = gx * sp + off + (gy % 2 ? sp / 2 : 0), py = gy * sp + off * .5;
+    const big = (gx + gy) % 3 === 0;
+    x.fillStyle = big ? 'rgba(255,255,255,.85)' : 'rgba(255,150,205,.45)';
+    x.beginPath(); x.arc(px % (W + 2 * sp) - sp, py % (H + 2 * sp) - sp, (big ? 15 : 9) + pulse * 4, 0, TAU); x.fill();
+  }
+  // floating bubbles / hearts
+  for (let i = 0; i < 16; i++) {
+    const s = hash(i, 7), k = 1 + (i % 3);
+    const px = ((s + p * k * (i % 2 ? 1 : -1)) % 1 + 1) % 1 * (W + 200) - 100, py = H * (.1 + .8 * hash(i, 3)) + Math.sin(TAU * (p * k + s)) * 40;
+    if (i % 4 === 0) heart(px, py, 22 + 10 * hash(i, 9), '#ff7ab8', .55, Math.sin(TAU * (p * 2 + s)) * .3);
+    else if (i % 4 === 2) plum(px, py, 18 + 8 * hash(i, 9), '#ff9bc4', .7, TAU * (p + s));
+    else { x.globalAlpha = .5; x.strokeStyle = '#fff'; x.lineWidth = 4; x.beginPath(); x.arc(px, py, 18 + 30 * hash(i, 5), 0, TAU); x.stroke(); x.globalAlpha = 1; }
+  }
+  garland(b, -10, 70, 11, .35, 0);
+  frameDeco(p, beatK, '#ff6fb0');
+}
+function bgCandy(b, p, beatK) {
+  x.fillStyle = '#efe4ff'; x.fillRect(0, 0, W, H);
+  // diagonal candy stripes scrolling (loop = 4 stripe periods)
+  const per = 140; x.save(); x.translate(W / 2, H / 2); x.rotate(-Math.PI / 5);
+  const off = (p * per * 4) % per;
+  for (let i = -16; i < 16; i++) { x.fillStyle = i % 2 ? 'rgba(255,190,230,.55)' : 'rgba(255,255,255,.5)'; x.fillRect(i * per / 2 + off - 0, -1400, per / 2, 2800); }
+  x.restore();
+  // children's-drawing sun (wobbly crayon lines), rays turning slowly
+  const cx = W * .78, cy = H * .36, R0 = 120, pulse = Math.exp(-beatK * 4);
+  x.save(); x.translate(cx, cy); x.lineCap = 'round'; x.lineJoin = 'round';
+  x.save(); x.rotate(TAU / 12 * 2 * p);
+  for (let i = 0; i < 12; i++) {
+    const a0 = i * TAU / 12, r1 = R0 + 34, r2 = R0 + 95 + (i % 2 ? -18 : 12) + pulse * 10;
+    x.strokeStyle = i % 2 ? '#ffb347' : '#ff8fb8'; x.lineWidth = 11; x.beginPath();
+    for (let k = 0; k <= 6; k++) { const r = lerp(r1, r2, k / 6), w = Math.sin(k * 1.9 + i) * 6; x.lineTo(Math.cos(a0) * r - Math.sin(a0) * w, Math.sin(a0) * r + Math.cos(a0) * w); }
+    x.stroke();
+  }
+  x.restore();
+  const wob = th => R0;
+  x.fillStyle = '#fff3a6'; x.beginPath(); for (let k = 0; k <= 60; k++) { const th = k / 60 * TAU; x.lineTo(Math.cos(th) * wob(th), Math.sin(th) * wob(th)); } x.fill();
+  for (const [dx, dy, lw, col] of [[0, 0, 10, '#ffb347']]) { x.strokeStyle = col; x.lineWidth = lw; x.beginPath(); for (let k = 0; k <= 62; k++) { const th = k / 60 * TAU + .05; x.lineTo(dx + Math.cos(th) * wob(th), dy + Math.sin(th) * wob(th)); } x.stroke(); }
+  x.restore();
+  // little doodle cloud lower-left
+  x.save(); x.translate(W * .14 + Math.sin(TAU * p) * 30, H * .78); x.fillStyle = 'rgba(255,255,255,.85)'; x.strokeStyle = '#b9a3ff'; x.lineWidth = 7;
+  x.beginPath(); x.arc(-60, 10, 45, Math.PI * .5, Math.PI * 1.5); x.arc(-10, -25, 55, Math.PI, Math.PI * 1.95); x.arc(55, 5, 48, Math.PI * 1.4, Math.PI * .5); x.closePath(); x.fill(); x.stroke(); x.restore();
+  // checker band
+  const cs = 40, co = p * cs * 8;
+  for (let row = 0; row < 2; row++) for (let i = -2; i < W / cs + 2; i++) {
+    if ((i + row) % 2) continue; x.fillStyle = 'rgba(255,255,255,.7)'; x.fillRect(i * cs + co % (cs * 2), H - 80 + row * cs, cs, cs);
+  }
+  furin(W * .07, 230, b, 1); furin(W * .93, 190, b + 1.3, .8);
+  garland(b, H - 120, -40, 0, 0);
+  frameDeco(p, beatK, LILAC);
+}
+let wallW = 0;
+function bgRainbow(b, p, beatK) {
+  x.fillStyle = '#fff3fa'; x.fillRect(0, 0, W, H);
+  // sunburst rotating one ray-pair per loop
+  const n = 24; x.save(); x.translate(W / 2, H / 2); x.rotate(TAU / n * 2 * p);
+  for (let i = 0; i < n; i++) { x.fillStyle = RAINBOW[i % 6]; x.globalAlpha = .28; x.beginPath(); x.moveTo(0, 0); x.arc(0, 0, 1500, i * TAU / n, (i + .5) * TAU / n); x.fill(); }
+  x.restore(); x.globalAlpha = 1;
+  // repeating word wallpaper
+  const s = ' COLORFUL ★ PARALLEL ★', sz = 92; font(sz, F_MAIN);
+  if (!wallW) wallW = x.measureText(s).width;
+  for (let r = 0; r < 7; r++) {
+    const dir = r % 2 ? 1 : -1, off = ((p * wallW * dir) % wallW + wallW) % wallW;
+    x.save(); x.globalAlpha = .22; x.lineWidth = 3; x.strokeStyle = RAINBOW[(r + 2) % 6]; x.textBaseline = 'middle';
+    for (let k = -2; k < W / wallW + 2; k++) x.strokeText(s, k * wallW - off, 90 + r * 160);
+    x.restore();
+  }
+  // radial white center glow
+  const rg = x.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, 900); rg.addColorStop(0, 'rgba(255,255,255,.75)'); rg.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = rg; x.fillRect(0, 0, W, H);
+  // bouncing stars on beats
+  for (let i = 0; i < 10; i++) {
+    const s0 = hash(i, 11), px = W * (.05 + .9 * s0), base = H * (.15 + .7 * hash(i, 13));
+    const bb = Math.abs(Math.sin(Math.PI * ((b + s0 * 2) % 1))); star4(px, base - bb * 50, 26 + 14 * hash(i, 4), RAINBOW[i % 6], .85, TAU * p * (i % 2 ? 1 : -1));
+  }
+  // pastel fireworks every 4 beats at rotating spots
+  const FP = [[.15, .25, '#ff9bc4'], [.82, .2, '#7fd0ff'], [.3, .78, '#ffd36b'], [.72, .74, '#b48cff'], [.5, .15, '#7fdcb8']];
+  const k0 = Math.floor(b / 4); for (let k = k0 - 1; k <= k0; k++) { if (k < 0) continue; const f = FP[k % FP.length], age = (b - k * 4) * .418; pastelFW(W * f[0], H * f[1], age, 150, f[2]); }
+  garland(b, -10, 60, 13, .45, 2);
+  frameDeco(p, beatK, PINK);
+}
+function bgNight(b, p, beatK) {
+  const g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#171040'); g.addColorStop(1, '#4b2a7e'); x.fillStyle = g; x.fillRect(0, 0, W, H);
+  // stars
+  for (let i = 0; i < 120; i++) { const sx = W * hash(i, 1), sy = H * hash(i, 2) * .9, tw = .4 + .6 * Math.abs(Math.sin(TAU * (p * (1 + i % 3) + hash(i, 3))));
+    x.globalAlpha = tw * .9; x.fillStyle = '#fff'; x.fillRect(sx, sy, 2.5, 2.5); }
+  for (let i = 0; i < 8; i++) star4(W * hash(i, 21), H * hash(i, 22) * .8, 16 + 10 * hash(i, 23), YEL, .5 + .5 * Math.abs(Math.sin(TAU * (p * 2 + hash(i, 24)))), 0);
+  x.globalAlpha = 1;
+  // moon
+  x.save(); x.fillStyle = '#fff6c8'; x.shadowColor = '#fff2a0'; x.shadowBlur = 60; x.beginPath(); x.arc(W * .84, H * .2, 90, 0, TAU); x.fill();
+  x.shadowBlur = 0; x.fillStyle = '#1e1550'; x.beginPath(); x.arc(W * .84 + 40, H * .2 - 25, 80, 0, TAU); x.fill(); x.restore();
+  garland(b, -10, 80, 10, 1, 3);
+  { const k0 = Math.floor(b / 8); for (let k = k0 - 1; k <= k0; k++) { if (k < 0) continue; const age = (b - k * 8) * .418; pastelFW(W * [.2, .62, .4][k % 3], H * [.3, .22, .35][k % 3], age, 170, ['#ffb3d1', '#fff1b8', '#cdeeff'][k % 3]); } }
+  // flowing music staff (soft glowing lines)
+  const sy0 = H * .7, gap = 30, wave = px => Math.sin(px / 300 + TAU * p) * 46;
+  x.save(); x.lineCap = 'round'; x.shadowColor = 'rgba(255,200,255,.8)'; x.shadowBlur = 12;
+  for (let l = 0; l < 5; l++) {
+    x.strokeStyle = `rgba(255,225,250,${.22 + (l === 2 ? .1 : 0)})`; x.lineWidth = 3; x.beginPath();
+    for (let px = -20; px <= W + 20; px += 16) x.lineTo(px, sy0 + l * gap + wave(px));
+    x.stroke();
+  }
+  x.restore();
+  // big rounded notes bobbing along
+  const NC = ['#ffd6f0', '#e6d6ff', '#fff3c4', '#c9f1ff'];
+  for (let i = 0; i < 9; i++) {
+    const px = ((i / 9 + p) % 1) * (W + 300) - 150, line = [4, 2, 3, 1, 3, 0, 2, 4, 1][i];
+    const py = sy0 + gap * line - 4 + wave(px) - Math.abs(Math.sin(Math.PI * (b + i * .5))) * 14;
+    softNote(px, py, 30, NC[i % 4], i % 3);
+  }
+}
+function bgTitle(b, p, beatK) {
+  const g = x.createLinearGradient(0, 0, W, H); g.addColorStop(0, '#ffe3f1'); g.addColorStop(.5, '#f6ecff'); g.addColorStop(1, '#ffeede');
+  x.fillStyle = g; x.fillRect(0, 0, W, H);
+  // soft floating colour blobs
+  const blobs = [['#ffc6e2', .2, .25, 420], ['#d9cbff', .82, .3, 380], ['#c9f1ff', .7, .85, 420], ['#fff0b8', .18, .82, 360]];
+  blobs.forEach(([c, bx, by, r], i) => { const ang = TAU * (p + i / 4);
+    const cx = W * bx + Math.cos(ang) * 40, cy = H * by + Math.sin(ang) * 30, rg = x.createRadialGradient(cx, cy, 0, cx, cy, r);
+    rg.addColorStop(0, c); rg.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = rg; x.fillRect(cx - r, cy - r, r * 2, r * 2); });
+  // halftone dots in corners, breathing slowly
+  const br = .85 + .15 * Math.sin(TAU * p * 2);
+  halftone(W * .04, H * .06, 600, 32, '#ffa8d2', .6, 13 * br);
+  halftone(W * .96, H * .94, 600, 32, '#ffa8d2', .6, 13 * br);
+  // drifting soft bubbles
+  for (let i = 0; i < 14; i++) { const s0 = hash(i, 41), px = W * ((s0 + p * (i % 2 ? 1 : -1)) % 1 + 1) % W, py = H * (.1 + .8 * hash(i, 42)) + Math.sin(TAU * (p * 2 + s0)) * 25;
+    x.globalAlpha = .35; x.fillStyle = '#fff'; x.beginPath(); x.arc((px % W + W) % W, py, 10 + 24 * hash(i, 43), 0, TAU); x.fill(); }
+  x.globalAlpha = 1;
+  for (let i = 0; i < 9; i++) softStar(W * (.08 + .84 * hash(i, 51)), H * (.08 + .84 * hash(i, 52)), 14 + 12 * hash(i, 53), ['#ffffff', '#ffd1e8', '#fff3b0'][i % 3], .5 + .5 * Math.abs(Math.sin(TAU * (p * 2 + hash(i, 54)))), 0, 1.2);
+}
+// frame deco shared: corner brackets, dot grids, crosses, sparkles
+function frameDeco(p, beatK, col) {
+  x.save(); x.strokeStyle = col; x.lineWidth = 5; x.globalAlpha = .7;
+  const m = 40, L = 70;
+  [[m, m, 1, 1], [W - m, m, -1, 1], [m, H - m, 1, -1], [W - m, H - m, -1, -1]].forEach(([px, py, sx, sy]) => { x.beginPath(); x.moveTo(px + sx * L, py); x.lineTo(px, py); x.lineTo(px, py + sy * L); x.stroke(); });
+  x.restore();
+  for (let i = 0; i < 5; i++) for (let j = 0; j < 4; j++) { x.fillStyle = col; x.globalAlpha = .35 + .35 * ((i + j + Math.floor(p * 16)) % 2); x.fillRect(80 + i * 16, H - 170 + j * 16, 8, 8); }
+  x.globalAlpha = 1;
+  crosses(W - 220, 95, 3, 34, col, .7);
+  for (let i = 0; i < 6; i++) star4(W * hash(i, 31), H * hash(i, 32), 12 + 18 * hash(i, 33), '#fff', Math.abs(Math.sin(TAU * (p * 4 + hash(i, 34)))), 0);
+}
+const BG = { dots: bgDots, candy: bgCandy, rainbow: bgRainbow, night: bgNight, title: bgTitle };
+function sectionAt(t) { let s = S.sections[0], i = 0; S.sections.forEach((q, k) => { if (t >= q[0]) { s = q; i = k; } }); return [s, i]; }
+/* ---------- lyric modes ---------- */
+function pyOf(L, k) { return ''; }
+function charIn(t, t0, d = .28) { return clamp((t - t0 + .06) / d); }
+function lineOut(t, L) { return clamp((t - L.end) / .35); }
+// layout cache
+const LAY = {};
+function measure(s, sz, fam = F_MAIN) { font(sz, fam); return x.measureText(s).width; }
+function unitW(u, sz) { return u === 'wow' ? sz * 1.9 : sz * 1.02; }
+function phrases(L) { // split units by spaces in original text
+  const out = [[]]; let k = 0; const toks = L.text.match(/wow|[一-鿿A-Za-z]|\s|・/g);
+  for (const tk of toks) { if (/\s|・/.test(tk)) { if (out[out.length - 1].length) out.push([]); continue; } out[out.length - 1].push(k++); }
+  return out.filter(a => a.length);
+}
+function drawEcho(t, L, li, a) { // giant faint outline text behind
+  const s = L.units.slice(0, 4).join(''), sz = 300; const drift = (t - L.start) * 40;
+  x.save(); x.globalAlpha = .14 * a; font(sz, F_MAIN); x.textBaseline = 'middle'; x.textAlign = 'center'; x.lineWidth = 6; x.strokeStyle = '#fff';
+  x.strokeText(s, W / 2 + (li % 2 ? -drift : drift), H * (li % 2 ? .3 : .72)); x.restore();
+}
+function rows(L) {
+  const ph = phrases(L); if (L.units.length <= 11 || ph.length < 2) return [L.units.map((u, k) => k)];
+  let best = null; const n = L.units.length;
+  for (let i = 1; i < ph.length; i++) { const a = ph.slice(0, i).flat(), b = ph.slice(i).flat(); const d = Math.abs(a.length - b.length); if (!best || d < best[0]) best = [d, a, b]; }
+  return [best[1], best[2]];
+}
+function rowW(L, ks, sz) { const ph = phrases(L), gapAfter = new Set(ph.map(p => p[p.length - 1])); let w = 0; ks.forEach((k, i) => w += unitW(L.units[k], sz) + (i < ks.length - 1 && gapAfter.has(k) ? sz * .35 : 0)); return w; }
+function rowPositions(L, sz, cx, cy) {
+  const R = rows(L); if (R.length > 1) {
+    const pos = []; R.forEach((ks, r) => { const ph = phrases(L), gapAfter = new Set(ph.map(p => p[p.length - 1]));
+      let px = cx - rowW(L, ks, sz) / 2 + (r ? sz * .5 : -sz * .5); const py = cy + (r - .5) * sz * 1.55;
+      ks.forEach((k, i) => { const w = unitW(L.units[k], sz); pos[k] = [px + w / 2, py]; px += w + (gapAfter.has(k) ? sz * .35 : 0); }); });
+    return pos;
+  }
+  return rowPositions1(L, sz, cx, cy);
+}
+function rowPositions1(L, sz, cx, cy) {
+  let tw = 0; const ws = L.units.map((u, k) => { const w = unitW(u, sz); return w; });
+  const ph = phrases(L), gapAfter = new Set(ph.slice(0, -1).map(p => p[p.length - 1]));
+  ws.forEach((w, k) => tw += w + (gapAfter.has(k) ? sz * .35 : 0));
+  let px = cx - tw / 2; return ws.map((w, k) => { const c = px + w / 2; px += w + (gapAfter.has(k) ? sz * .35 : 0); return [c, cy]; });
+}
+function fitSize(L, base, maxW) { const tw = Math.max(...rows(L).map(ks => rowW(L, ks, base))) + (rows(L).length > 1 ? base : 0); return Math.min(base, base * maxW / tw); }
+function lineProg(t, L) { let n = 0; L.times.forEach(tt => { if (t >= tt - .06) n++; }); return n / L.times.length; }
+// romaji caption: revealed left->right in step with the sung chars
+function drawRomaji(t, L, cx, cy, a, col = DEEP, sz = 34, align = 'center') {
+  if (a <= .01) return; const s = L.rj; font(sz, F_MAIN); x.letterSpacing = '3px'; const w = x.measureText(s).width; x.letterSpacing = '0px';
+  const pr = clamp(lineProg(t, L) * 1.05), x0 = align === 'center' ? cx - w / 2 : align === 'right' ? cx - w : cx;
+  x.save(); x.beginPath(); x.rect(x0 - 10, cy - sz, (w + 20) * eOut(pr), sz * 2); x.clip();
+  flatText(s, x0, cy, sz, col, { align: 'left', alpha: a, stroke: col === '#ffd6ff' ? '#3a1f78' : '#fff', sw: .28, ls: 3 }); x.restore();
+  x.save(); x.globalAlpha = a; x.fillStyle = col; x.fillRect(x0, cy + sz * .75, w * eOut(clamp((t - L.start) / .5)), 3); x.restore();
+}
+// english sticker tag
+function drawTag(t, L, li, px, py, a) {
+  const q = clamp((t - L.start - .1) / .4); if (q <= 0 || a <= .01) return; const e = eBack(q), s = L.en;
+  font(30, F_MAIN); const w = x.measureText(s).width + 70, rot = (li % 2 ? .08 : -.08) + Math.sin(t * 2 + li) * .02;
+  x.save(); x.translate(px, py); x.rotate(rot); x.scale(e, e); x.globalAlpha = a;
+  x.fillStyle = DEEP; rrect(-w / 2 + 6, -26 + 7, w, 52, 26); x.fill();
+  x.fillStyle = li % 3 === 0 ? YEL : li % 3 === 1 ? CYAN : '#fff'; rrect(-w / 2, -26, w, 52, 26); x.fill();
+  x.strokeStyle = DEEP; x.lineWidth = 4; rrect(-w / 2, -26, w, 52, 26); x.stroke();
+  star4(-w / 2 + 26, 0, 14, PINK, 1, t * 2);
+  flatText(s, 12, 2, 30, DEEP, {}); x.restore();
+}
+function drawPinyin() {
+  return;
+  flatText(s, px, py, sz, col, { alpha: a, fam: F_MAIN, stroke: '#fff', sw: .3 });
+}
+// MODE pop: chars pop with overshoot, varied anchor
+function mPop(t, L, li, big = 1) {
+  const anchor = [[.5, .5], [.36, .32], [.64, .7], [.5, .62]][li % 4].slice();
+  const sz = fitSize(L, 150 * big, W * .86), hw = (Math.max(...rows(L).map(ks => rowW(L, ks, sz))) + (rows(L).length > 1 ? sz : 0)) / 2;
+  anchor[0] = clamp(anchor[0], (hw + 100) / W, 1 - (hw + 100) / W);
+  const pos = rowPositions(L, sz, W * anchor[0], H * anchor[1]);
+  const out = lineOut(t, L), nr = rows(L).length, a0 = clamp((t - L.start) / .3) * (1 - out);
+  drawRomaji(t, L, W * anchor[0], H * anchor[1] + sz * (nr > 1 ? 1.45 : .85), a0);
+  drawTag(t, L, li, clamp(W * anchor[0] + (li % 2 ? -1 : 1) * W * .22, 260, W - 260), H * anchor[1] - sz * (nr > 1 ? 1.5 : .95), a0);
+  L.units.forEach((u, k) => {
+    const q = charIn(t, L.times[k], .32); if (q <= 0) return;
+    const e = eBack(q), [px, py] = pos[k], wob = Math.sin(t * 5 + k) * 3;
+    const r = (hash(li, k) - .5) * .25 * (1 - q) + Math.sin(t * 3 + k * .7) * .03;
+    const ox = out * (k % 2 ? 1 : -1) * 60, oy = -out * 80;
+    const fill = k % 5 === 4 ? [YEL, '#ffb84d'] : [PINK, PINK2];
+    glyph(u === 'wow' ? 'WOW' : u, px + ox, py + wob + oy + (1 - e) * 60, sz * (u === 'wow' ? .8 : 1), { fill, rot: r, sx: e, sy: e, alpha: clamp(q * 4) * (1 - out) });
+  });
+}
+// MODE window: lyric inside a UI card, cards stack
+function card(px, py, w, h, a, title, col = PINK) {
+  x.save(); x.globalAlpha = a;
+  x.fillStyle = 'rgba(91,44,168,.25)'; rrect(px + 14, py + 16, w, h, 28); x.fill();
+  x.fillStyle = 'rgba(255,255,255,.93)'; rrect(px, py, w, h, 28); x.fill();
+  x.strokeStyle = col; x.lineWidth = 5; rrect(px, py, w, h, 28); x.stroke();
+  x.fillStyle = col; x.save(); rrect(px, py, w, 52, [28, 28, 0, 0]); x.fill(); x.restore();
+  ['#fff', '#ffe66b', CYAN].forEach((c, i) => { x.fillStyle = c; x.beginPath(); x.arc(px + 34 + i * 30, py + 26, 9, 0, TAU); x.fill(); });
+  flatText(title, px + w - 30, py + 27, 24, '#fff', { align: 'right' });
+  // dotted inner pattern
+  x.fillStyle = 'rgba(255,95,174,.12)'; for (let i = 0; i < w / 24; i++) for (let j = 0; j < (h - 52) / 24; j++) if ((i + j) % 2) x.fillRect(px + 12 + i * 24, py + 64 + j * 24, 4, 4);
+  x.restore();
+}
+function mWindow(t, L, li) {
+  const sz = fitSize(L, 96, W * .62), nr = rows(L).length, tw = Math.max(...rows(L).map(ks => rowW(L, ks, sz))) + (nr > 1 ? sz : 0);
+  const w = Math.max(tw + 140, 620), h = sz * (nr > 1 ? 2.55 : 1) + 190, side = li % 2 ? 1 : -1;
+  const up = S.lines[li - 1] && S.lines[li - 1].mode === 'window';
+  const cx = clamp(W * (up ? .64 : .6), w / 2 + 80, W - w / 2 - 80), cy = up ? clamp(H * .38, h / 2 + 70, H) : clamp(H * .6, h / 2 + 260, H - h / 2 - 70);
+  // stacked previous cards (ghosts of previous two lines)
+  for (let g = 2; g >= 1; g--) {
+    const pl = S.lines[li - g]; if (!pl) continue;
+    const gx = cx - g * 110, gy = cy + (up ? 1 : -1) * g * 100, gw = w * (1 - g * .12), gh = h * (1 - g * .12);
+    const ap = clamp((t - L.start) / .4); card(gx - gw / 2, gy - gh / 2, gw, gh, .55 * (1 - lineOut(t, L)) * ap / g, 'lyric_' + String(li - g).padStart(2, '0') + '.exe', LILAC);
+  }
+  const qin = clamp((t - L.start) / .45), e = eBack(qin), out = lineOut(t, L);
+  const ox = (1 - e) * W * .6 + out * W * .3, sc = 1 - out * .1;
+  x.save(); x.translate(cx + ox, cy); x.scale(sc, sc);
+  card(-w / 2, -h / 2, w, h, 1 - out, '♡ ' + L.en);
+  drawRomaji(t, L, 0, h / 2 - 42, 1 - out, PINK, 28);
+  const pos = rowPositions(L, sz, 0, 10);
+  L.units.forEach((u, k) => {
+    const q = charIn(t, L.times[k], .22); if (q <= 0) return; const [px, py] = pos[k];
+    // typewriter cursor block before char appears
+    glyph(u === 'wow' ? 'WOW' : u, px, py - (1 - eOut(q)) * 30, sz, { fill: ['#7a3cff', PINK], ext: '#ffd0ea', depth: .05, chroma: .6, alpha: (1 - out) * clamp(q * 4), fam: F_ROUND });
+  });
+  const last = L.units.findLastIndex((u, k) => t >= L.times[k] - .06);
+  if (last >= 0 && last < L.units.length - 1 && Math.floor(t * 4) % 2) { const [px, py] = pos[last + 1]; x.fillStyle = PINK; x.fillRect(px - sz * .3, py - sz * .45, sz * .12, sz * .9); }
+  x.restore();
+}
+// MODE scatter: first phrase huge horizontal, rest small vertical insert(s)
+function mScatter(t, L, li) {
+  const ph = phrases(L), out = lineOut(t, L);
+  let A, M, C;
+  if (ph.length >= 3) { A = ph[0]; M = ph.slice(1, -1).flat(); C = ph[ph.length - 1]; }
+  else if (ph.length === 2) { A = ph[0]; M = []; C = ph[1]; }
+  else { const n = ph[0].length, h = Math.ceil(n / 2); A = ph[0].slice(0, h); M = []; C = ph[0].slice(h); }
+  const sz = Math.min(175, W * .44 / Math.max(A.length, C.length)), msz = sz * .48;
+  const three = M.length > 0;
+  const ax0 = W * .09, ay = H * (three ? .25 : .34), cx1 = W * .91, cy = H * (three ? .72 : .64), cx0 = cx1 - C.length * sz * 1.02;
+  const row = (ks, x0, y0, s0, fill, rot) => ks.forEach((k, i) => {
+    const q = charIn(t, L.times[k], .3); if (q <= 0) return; const e = eBack(q);
+    glyph(L.units[k] === 'wow' ? 'WOW' : L.units[k], x0 + (i + .5) * s0 * 1.02, y0 - out * 100 + (1 - eOut(q)) * 40, s0, { sx: e, sy: e, rot, alpha: (1 - out) * clamp(q * 4), fill: i === 0 ? fill : [PINK, PINK2] });
+  });
+  row(A, ax0, ay, sz, [CYAN, '#4aa8ff'], -.03);
+  if (three) { const mw = M.length * msz * 1.02; row(M, W * .5 - mw / 2, H * .49, msz, [LILAC, '#d2bfff'], 0); }
+  row(C, cx0, cy, sz, [YEL, '#ffb84d'], .03);
+  const bar = (ks, x0, y0, s0) => { const q0 = clamp((t - L.times[ks[0]]) / .5); x.save(); x.globalAlpha = 1 - out; x.fillStyle = YEL; rrect(x0, y0 + s0 * .62, ks.length * s0 * 1.02 * eOut(q0), 12, 6); x.fill(); x.restore(); };
+  bar(A, ax0, ay, sz); bar(C, cx0, cy, sz);
+  drawRomaji(t, L, cx1, cy + sz * .95, 1 - out, DEEP, 32, 'right');
+  drawTag(t, L, li, ax0 + 200, ay - sz * .85, 1 - out);
+}
+// MODE tilt: tilted band with speed lines, chars stamp in
+function mTilt(t, L, li) {
+  const out = lineOut(t, L), qin = clamp((t - L.start) / .35), rot = li % 2 ? .12 : -.12;
+  let tw1 = 0; L.units.forEach(u => tw1 += unitW(u, 140)); tw1 += phrases(L).length * 140 * .35; const sz = Math.min(140, 140 * W * .9 / tw1);
+  x.save(); x.translate(W / 2 + (1 - eOut(qin)) * -W + out * W, H * .52); x.rotate(rot);
+  // band
+  x.fillStyle = 'rgba(91,44,168,.88)'; x.fillRect(-W, -sz * .9, W * 2, sz * 1.8);
+  x.fillStyle = YEL; x.fillRect(-W, -sz * .9, W * 2, 10); x.fillRect(-W, sz * .9 - 10, W * 2, 10);
+  // marquee small text on band edges
+  font(26, F_MAIN); x.fillStyle = 'rgba(255,255,255,.7)'; x.textBaseline = 'middle';
+  const mq = (L.rj.toUpperCase() + ' ★ ' + L.en + ' ★ ').repeat(4), mo = (t * 120) % 600;
+  x.fillText(mq, -W - mo, -sz * .9 + 30); x.fillText(mq, -W + mo - 600, sz * .9 - 30);
+  // speed lines
+  for (let i = 0; i < 10; i++) { const ly = (hash(li, i) - .5) * sz * 1.4, lx = ((t * 900 + hash(i, li) * 2000) % 2400) - 1200; x.fillStyle = 'rgba(255,255,255,.25)'; x.fillRect(lx, ly, 160 + 200 * hash(i, 2), 4); }
+  const pos = rowPositions1(L, sz, 0, 0);
+  L.units.forEach((u, k) => {
+    const q = charIn(t, L.times[k], .2); if (q <= 0) return; const e = eOut(q), s = 1 + (1 - e) * 1.2;
+    glyph(u === 'wow' ? 'WOW' : u, pos[k][0], pos[k][1], sz * (u === 'wow' ? .8 : 1), { fill: ['#fff', '#ffe3f3'], ext: PINK, outline: PINK, chroma: 1, sx: s, sy: s, alpha: clamp(q * 3) * (1 - out) });
+  });
+  x.restore();
+}
+// MODE ring: chars around a rotating circle
+function mRing(t, L, li) {
+  const out = lineOut(t, L), n = L.units.length, R = 300 + n * 6, cx = W / 2, cy = H / 2;
+  const qin = clamp((t - L.start) / .5), rot0 = -Math.PI / 2 - (n - 1) * .5 * (TAU / Math.max(n + 3, 14)) + (t - L.start) * .25;
+  x.save(); x.globalAlpha = (1 - out) * qin; x.strokeStyle = '#fff'; x.lineWidth = 6; x.setLineDash([24, 14]);
+  x.beginPath(); x.arc(cx, cy, R * eOut(qin), 0, TAU); x.stroke(); x.setLineDash([]); x.strokeStyle = CYAN; x.lineWidth = 3; x.beginPath(); x.arc(cx, cy, R * .72 * eOut(qin), 0, TAU); x.stroke(); x.restore();
+  const sz = Math.min(120, TAU * R / Math.max(n + 3, 14) * .85);
+  L.units.forEach((u, k) => {
+    const q = charIn(t, L.times[k], .3); if (q <= 0) return;
+    const a = rot0 + k * TAU / Math.max(n + 3, 14), e = eBack(q), rr = R * (1 + (1 - e) * .4) * (1 + out * .5);
+    glyph(u === 'wow' ? 'WOW' : u, cx + Math.cos(a) * rr, cy + Math.sin(a) * rr, sz, { rot: a + Math.PI / 2, sx: e, sy: e, alpha: clamp(q * 4) * (1 - out), fill: k % 2 ? [PINK, PINK2] : [LILAC, '#d2bfff'] });
+  });
+  // center: pinyin of current char huge
+  const cur = L.units.findLastIndex((u, k) => t >= L.times[k] - .06);
+  const qe = clamp((t - L.start) / .5); flatText(L.en, cx, cy - 20, Math.min(64, 900 / L.en.length) * eBack(qe), DEEP, { alpha: (1 - out), stroke: '#fff', sw: .18 });
+  drawRomaji(t, L, cx, cy + 50, 1 - out, PINK, 26);
+}
+// MODE build: line grows bigger char by char, centered, with rays
+function mBuild(t, L, li) {
+  const out = lineOut(t, L), prog = clamp((t - L.times[0]) / (L.times[L.times.length - 1] - L.times[0] + .3));
+  const sz = fitSize(L, 110 + 40 * prog, W * .88), pos = rowPositions(L, sz, W / 2, H * .5);
+  drawRomaji(t, L, W / 2, H * .5 + sz * (rows(L).length > 1 ? 1.5 : .9), 1 - out);
+  L.units.forEach((u, k) => {
+    const q = charIn(t, L.times[k], .25); if (q <= 0) return;
+    const e = eOut(q), sh = Math.sin(t * 40 + k) * 2 * prog;
+    glyph(u === 'wow' ? 'WOW' : u, pos[k][0] + sh, pos[k][1] - (1 - e) * 120, sz, { alpha: clamp(q * 4) * (1 - out), fill: [RAINBOW[k % 6], '#fff'], sx: 1 + out * .4, sy: 1 + out * .4 });
+  });
+}
+// MODE chant: chorus hook, each syllable giant at its own spot, WOW burst
+const CHANT_POS = [[.14, .36], [.32, .64], [.5, .36], [.68, .64], [.86, .36]];
+function mChant(t, L, li) {
+  const out = lineOut(t, L);
+  L.units.forEach((u, k) => {
+    const q = charIn(t, L.times[k], .3); if (q <= 0) return;
+    if (u === 'wow') {
+      const e = eElastic(clamp((t - L.times[k] + .06) / .5)), mv = eOut(clamp((t - L.times[k] - .45) / .35));
+      if (mv > 0) { // shrink into a corner sticker
+        const cx = lerp(W / 2, W * .84, mv), cy = lerp(H / 2, H * .17, mv), sc = lerp(1, .38, mv);
+        x.save(); x.translate(cx, cy); x.rotate(t * .8); x.globalAlpha = (1 - out) * .8;
+        for (let i = 0; i < 16; i++) { x.fillStyle = RAINBOW[i % 6]; x.beginPath(); x.moveTo(0, 0); x.arc(0, 0, 700 * sc * (1 - mv * .55), i * TAU / 16, (i + .45) * TAU / 16); x.fill(); }
+        x.restore();
+        glyph('WOW!', cx, cy, 300 * sc, { fill: [YEL, '#ff9a3c'], alpha: 1 - out, rot: -.12 * mv + Math.sin(t * 6) * .05 });
+        return;
+      }
+      // burst rays
+      x.save(); x.translate(W / 2, H / 2); x.rotate(t * .8); x.globalAlpha = (1 - out) * .8;
+      for (let i = 0; i < 16; i++) { x.fillStyle = RAINBOW[i % 6]; x.beginPath(); x.moveTo(0, 0); x.arc(0, 0, 700 * e, i * TAU / 16, (i + .45) * TAU / 16); x.fill(); }
+      x.restore();
+      glyph('WOW!', W / 2, H / 2, 300 * e, { fill: [YEL, '#ff9a3c'], alpha: 1 - out, rot: Math.sin(t * 6) * .05 });
+      for (let i = 0; i < 8; i++) { const a = i * TAU / 8 + t, r = 420 * e; star4(W / 2 + Math.cos(a) * r, H / 2 + Math.sin(a) * r * .6, 34, '#fff', 1 - out, t * 2); }
+      return;
+    }
+    const cOut = Math.max(out, clamp((t - (L.charEnd ?? 1e9)) / .3)); if (cOut >= 1) return;
+    const [ax, ay] = CHANT_POS[Math.min(k, 4)], e = eBack(q), bounce = Math.abs(Math.sin((beatAt(t)) * Math.PI)) * 18;
+    const sz = 230;
+    glyph(u, W * ax, H * ay - bounce - cOut * 200, sz, { sx: e, sy: e, rot: (k % 2 ? .1 : -.1), fill: [RAINBOW[k % 6], '#fff'], alpha: clamp(q * 4) * (1 - cOut) });
+    flatText((L.syl ? L.syl[k] : '').toUpperCase(), W * ax, H * ay + sz * .68 - cOut * 200, 48, DEEP, { alpha: clamp(q * 3) * (1 - cOut), stroke: '#fff', sw: .25 });
+  });
+}
+// MODE zoom: giant chars rushing toward camera one by one, final hold
+function mZoom(t, L, li) {
+  const out = lineOut(t, L), sz = fitSize(L, 210, W * .85), pos = rowPositions(L, sz, W / 2, H / 2);
+  drawRomaji(t, L, W / 2, H / 2 + sz * .85, 1 - out, DEEP, 40); drawTag(t, L, li, W * .7, H / 2 - sz * .9, 1 - out);
+  L.units.forEach((u, k) => {
+    const q = clamp((t - L.times[k] + .2) / .35); if (q <= 0) return;
+    const e = eOut(q), s = lerp(4, 1, e);
+    glyph(u, lerp(W / 2, pos[k][0], e), lerp(H / 2, pos[k][1], e), sz, { sx: s, sy: s, alpha: clamp(q * 2) * (1 - out), fill: [PINK, YEL] });
+  });
+}
+// MODE night: soft glowing white text, chars fall like stars onto staff
+function mNight(t, L, li) {
+  const out = lineOut(t, L), sz = fitSize(L, 120, W * .85), y0 = H * (li % 2 ? .38 : .48), pos = rowPositions(L, sz, W / 2, y0);
+  drawRomaji(t, L, W / 2, y0 + sz * (rows(L).length > 1 ? 1.45 : .85), 1 - out, '#ffd6ff', 32);
+  L.units.forEach((u, k) => {
+    const q = charIn(t, L.times[k], .5); if (q <= 0) return; const e = eOut(q);
+    x.save(); x.shadowColor = '#ffd6ff'; x.shadowBlur = 30;
+    glyph(u, pos[k][0], pos[k][1] - (1 - e) * 200, sz, { fill: ['#ffffff', '#ffd6f2'], ext: '#3a1f78', outline: '#c9a8ff', chroma: .5, alpha: e * (1 - out) });
+    x.restore();
+    if (q < 1) star4(pos[k][0], pos[k][1] - (1 - e) * 200 - sz * .6, 30 * (1 - q), YEL, 1 - q, t * 3);
+  });
+}
+// MODE starry: special emphasis for 「星星般璀璨的你」
+function mStarry(t, L, li) {
+  const out = lineOut(t, L), ph = phrases(L), lead = ph.slice(0, -1).flat(), key = ph[ph.length - 1].slice();
+  if (L.units[key[0]] === '是') lead.push(key.shift());
+  const lsz = 80; const lx = W / 2 - lead.length * lsz * 1.02 / 2;
+  lead.forEach((k, i) => { const q = charIn(t, L.times[k], .4); if (q <= 0) return; const e = eOut(q);
+    glyph(L.units[k], lx + (i + .5) * lsz * 1.02, H * .26 - (1 - e) * 30, lsz, { fill: ['#ffffff', '#ffd6f2'], ext: '#3a1f78', outline: '#c9a8ff', chroma: .3, alpha: e * (1 - out) }); });
+  const ksz = Math.min(170, W * .8 / key.length), kx0 = W / 2 - key.length * ksz * 1.04 / 2, ky = H * .54;
+  const tk0 = L.times[key[0]], tkN = L.times[key[key.length - 1]];
+  const grow = sstep(tk0 - .2, tkN + .6, t) * (1 - out);
+  if (grow > 0) { const rg = x.createRadialGradient(W / 2, ky, 0, W / 2, ky, 760); rg.addColorStop(0, `rgba(255,236,190,${.32 * grow})`); rg.addColorStop(1, 'rgba(255,200,230,0)'); x.fillStyle = rg; x.fillRect(0, 0, W, H); }
+  key.forEach((k, i) => {
+    const q = clamp((t - L.times[k] + .12) / .55); if (q <= 0) return; const e = eOut(q), px = kx0 + (i + .5) * ksz * 1.04;
+    glyph(L.units[k], px, ky + (1 - e) * 50, ksz, { sx: .9 + .1 * e, sy: .9 + .1 * e, fill: ['#ffffff', '#ffe08a'], ext: '#6a3cc8', outline: '#fff7d6', chroma: .25, alpha: e * (1 - out) });
+    if (q < 1) softStar(px + ksz * .42, ky - ksz * .45, 22 * Math.sin(Math.PI * q), '#fff6c8', Math.sin(Math.PI * q), q * 2, 1.2);
+  });
+  // a single soft underline of light once the phrase is complete
+  const ul = sstep(tkN, tkN + .7, t) * (1 - out);
+  if (ul > 0) { const w = key.length * ksz * 1.04 * ul, g = x.createLinearGradient(W / 2 - w / 2, 0, W / 2 + w / 2, 0); g.addColorStop(0, 'rgba(255,240,200,0)'); g.addColorStop(.5, 'rgba(255,240,200,.9)'); g.addColorStop(1, 'rgba(255,240,200,0)');
+    x.fillStyle = g; x.fillRect(W / 2 - w / 2, ky + ksz * .62, w, 4); }
+  drawRomaji(t, L, W / 2, ky + ksz * .95, 1 - out, '#ffd6ff', 32);
+}
+function mixC(a, b, t) { const p = h => [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16)), A = p(a), B2 = p(b); return '#' + A.map((v, i) => Math.round(v + (B2[i] - v) * t).toString(16).padStart(2, '0')).join(''); }
+const MODE = { starry: mStarry, pop: mPop, window: mWindow, scatter: mScatter, tilt: mTilt, ring: mRing, build: mBuild, chant: mChant, zoom: mZoom, night: mNight };
+/* ---------- title card ---------- */
+function drawTitle(t, t0, t1) {
+  const a = sstep(t0, t0 + .4, t) * (1 - sstep(t1 - .4, t1, t)); if (a <= 0) return;
+  const words = S.title.split(' '), sz = 190, b = beatAt(t); let n = 0;
+  words.forEach((wd, r) => {
+    font(sz, F_MAIN); const ws = [...wd].map(c => x.measureText(c).width * 1.02), tw = ws.reduce((p, q) => p + q, 0);
+    let px = W / 2 - tw / 2 + (r ? 60 : -60); const py = H * (.24 + r * .19);
+    [...wd].forEach((c, i) => {
+      const q = clamp((t - t0 - .25 - n * .07) / .45), e = eElastic(q), k = n++;
+      const bounce = Math.abs(Math.sin((b + k * .12) * Math.PI)) * 16;
+      glyph(c, px + ws[i] / 2, py - bounce, sz, { sx: e, sy: e, rot: (k % 2 ? .04 : -.04), fill: [RAINBOW[k % 6], '#fff'], ext: '#b48cff', chroma: .5, alpha: a * clamp(q * 3) });
+      px += ws[i];
+    });
+  });
+  const q2 = clamp((t - t0 - 1.5) / .5);
+  flatText(S.titlePy, W / 2, H * .62, 40, '#9a7fd1', { alpha: a * q2 * .55, fam: F_ROUND, ls: 10 });
+  flatText('cover by', W / 2, H * .715, 28, '#9a7fd1', { alpha: a * q2 * .8, fam: F_MAIN, ls: 6 });
+  const q3 = clamp((t - t0 - 1.8) / .6); drawImg('logoC', W / 2, H * .845 + (1 - eOut(q3)) * 30, 210, a * q3);
+  drawImg('lanA', W * .1, H * .42 + Math.sin(t * 1.6) * 10, 150, a * .9, Math.sin(t * 1.2) * .05); drawImg('lanB', W * .9, H * .45 + Math.sin(t * 1.4 + 1) * 10, 190, a * .9, Math.sin(t * 1.1 + 1) * .05);
+}
+/* ---------- transitions ---------- */
+function drawTransition(t) {
+  for (const [st, , hd0] of S.sections) {
+    const hd = hd0 || .5, d = t - st; if (d < -hd || d > hd) continue;
+    const p = (d + hd) / (2 * hd), sp = 72;
+    for (let gy = -1; gy < H / sp + 2; gy++) for (let gx = -1; gx < W / sp + 2; gx++) {
+      const px = gx * sp + (gy % 2 ? sp / 2 : 0), py = gy * sp;
+      const diag = (px / W * .65 + py / H * .35);           // sweep from top-left to bottom-right
+      const q = clamp(p * 1.9 - diag * .9), r = sp * .78 * Math.sin(Math.PI * clamp(q));
+      if (r < .8) continue;
+      x.fillStyle = (gx + gy) % 3 === 0 ? '#ffd6ea' : (gx + gy) % 3 === 1 ? '#fff5fb' : '#e9dcff';
+      x.beginPath(); x.arc(px, py, r, 0, TAU); x.fill();
+    }
+    const sp2 = Math.sin(Math.PI * p);
+    softStar(W / 2, H / 2, 70 * sp2, '#fff', sp2 * .9, p * 2, 1.5);
+  }
+}
+/* ---------- main ---------- */
+function render(t) {
+  const b = beatAt(t), beatK = ((b % 1) + 1) % 1, p = (((b / LOOP) % 1) + 1) % 1;
+  const [sec] = sectionAt(t);
+  (BG[sec[1]] || bgDots)(b, p, beatK);
+  if (sec[1] !== 'title') logoBadge(.95);
+  // which lines are live
+  S.lines.forEach((L, li) => {
+    if (t < L.start - .1 || t > L.end + .4) return;
+    const a = clamp((t - L.start) / .3) * (1 - lineOut(t, L));
+    if (L.mode !== 'chant' && L.mode !== 'night' && L.mode !== 'starry') drawEcho(t, L, li, a);
+  });
+  S.lines.forEach((L, li) => {
+    if (t < L.start - .1 || t > L.end + .4) return;
+    (MODE[L.mode] || mPop)(t, L, li);
+  });
+  for (const [st, kind] of S.sections) if (kind === 'title') { const nx = S.sections.find(q => q[0] > st); drawTitle(t, st, nx ? nx[0] : S.dur); }
+  drawTransition(t);
+  const fo = sstep(S.dur - 3.2, S.dur - .3, t); if (fo > 0) { x.fillStyle = `rgba(0,0,0,${fo})`; x.fillRect(0, 0, W, H); }
+}
+window.renderAt = t => render(t);
+window.READY = Promise.all(Object.values(IMG).map(i => i.decode().catch(() => {}))).then(() => document.fonts.ready).then(() => {
+  const all = [...new Set((S.lines.map(l => l.text + l.rj + l.en).join('') + S.title + S.titlePy + 'cover by 最终手段ParalleL ♡♪★ COLORFUL PARALLEL WOW! now playing lyric_0123456789.exe abcdefghijklmnopqrstuvwxyzō').split(''))].join('');
+  return Promise.all(['Douyin Sans', 'MaokenZhuyuanTi'].map(f => document.fonts.load(`100px '${f}'`, all))).catch(() => {});
+}).then(() => new Promise(r => setTimeout(r, 300)));
+// live preview
+if (!/render/.test(location.search)) {
+  const au = new Audio(); let t0 = null;
+  addEventListener('click', () => { if (t0 === null) { t0 = performance.now() / 1000; } });
+  (function loop() { const t = t0 === null ? 1.5 : performance.now() / 1000 - t0; render(t); requestAnimationFrame(loop); })();
+}
+</script></body></html>
