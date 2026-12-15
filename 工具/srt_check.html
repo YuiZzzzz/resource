@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__TITLE__ · 对时检查</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:#000;color:#eee;font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;height:100vh;display:flex;flex-direction:column}
+#stage{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;padding:24px;text-align:center}
+#prev,#next{font-size:22px;color:#555;min-height:30px}
+#cur{font-size:clamp(32px,6vw,84px);font-weight:800;letter-spacing:.04em;min-height:1.3em;line-height:1.3}
+#cur span{color:#444;transition:color .05s}
+#cur span.on{color:#fff}
+#cur span.e1.on{color:#ffb347}
+#cur span.e2.on{color:#ff4d4d}
+#cur span.e1{text-decoration:underline 3px #ffb34766;text-underline-offset:8px}
+#cur span.e2{text-decoration:underline 3px #ff4d4d88;text-underline-offset:8px}
+#bar{background:#111;border-top:1px solid #222;padding:12px 16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:14px}
+button{background:#222;color:#eee;border:1px solid #333;border-radius:6px;padding:7px 12px;font:inherit;cursor:pointer}
+button:hover{background:#2c2c2c}
+#tl{flex:1 1 300px;accent-color:#ff8fb1}
+#t{font-variant-numeric:tabular-nums;min-width:120px}
+#help{color:#777;font-size:12px;width:100%}
+#off{font-variant-numeric:tabular-nums;color:#ffb347}
+#idx{color:#aaa}
+</style></head><body>
+<div id="stage"><div id="prev"></div><div id="cur"></div><div id="next"></div></div>
+<div id="bar">
+  <button id="pp">▶ 播放</button>
+  <input id="tl" type="range" min="0" max="1" step="0.01" value="0">
+  <span id="t">0:00.00</span>
+  <span>整体偏移 <b id="off">+0.00s</b></span>
+  <button id="m">−0.05s</button><button id="p">+0.05s</button>
+  <span id="idx"></span>
+  <button id="exS">导出 SRT</button><button id="exJ">导出 JSON</button>
+  <div id="help">空格 播放/暂停 · ← → 后退/前进 2 秒 · [ ] 整体偏移 ±0.05s · Enter 把<b>下一句</b>的开始卡在当前时刻（整句逐字时间一起平移） · Backspace 撤销上一次</div>
+</div>
+<audio id="au" src="__AUDIO__" preload="auto"></audio>
+<script>
+const L = /*LINES*/[];
+const au = document.getElementById('au'), cur = document.getElementById('cur'), prv = document.getElementById('prev'), nxt = document.getElementById('next');
+let off = 0, shown = -1; const undo = [];
+L.forEach(l => { if (!l.times || l.times.length !== [...l.text].length) { const ch = [...l.text]; l.times = ch.map((_, k) => l.start + (l.end - l.start) * .85 * k / ch.length); } });
+const fmt = t => { t = Math.max(0, t); return `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`; };
+function lineAt(t) { let k = -1; L.forEach((l, i) => { if (t >= l.start - .05) k = i; }); return k; }
+function render(k) {
+  shown = k; const l = L[k];
+  prv.textContent = k > 0 ? L[k - 1].text : ''; nxt.textContent = L[k + 1] ? L[k + 1].text : '';
+  cur.innerHTML = ''; if (!l) return;
+  [...l.text].forEach((c, i) => { const s = document.createElement('span'); s.textContent = c; const e = l.emph && l.emph[i]; if (e) s.className = 'e' + e; cur.appendChild(s); });
+}
+function tick() {
+  const t = au.currentTime - off, k = lineAt(t);
+  if (k !== shown) render(k);
+  const l = L[k];
+  if (l) { const on = t <= l.end + .6; [...cur.children].forEach((s, i) => s.classList.toggle('on', on && t >= l.times[i])); cur.style.opacity = on ? 1 : .35; }
+  document.getElementById('t').textContent = fmt(au.currentTime);
+  const tl = document.getElementById('tl'); if (!tl.matches(':active')) tl.value = au.currentTime / (au.duration || 1);
+  document.getElementById('idx').textContent = k >= 0 ? `第 ${k + 1}/${L.length} 句` : '';
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+const pp = document.getElementById('pp');
+const toggle = () => { au.paused ? au.play() : au.pause(); };
+au.onplay = () => pp.textContent = '⏸ 暂停'; au.onpause = () => pp.textContent = '▶ 播放';
+pp.onclick = toggle;
+document.getElementById('tl').oninput = e => au.currentTime = e.target.value * (au.duration || 0);
+const setOff = v => { off = Math.round(v * 100) / 100; document.getElementById('off').textContent = (off >= 0 ? '+' : '') + off.toFixed(2) + 's'; };
+document.getElementById('m').onclick = () => setOff(off - .05); document.getElementById('p').onclick = () => setOff(off + .05);
+function shiftLine(i, d) { const l = L[i]; l.start += d; l.end += d; l.times = l.times.map(x => x + d); }
+function tapNext() {
+  const t = au.currentTime - off, i = lineAt(t) + 1; if (!L[i]) return;
+  const d = t - L[i].start; shiftLine(i, d); undo.push([i, d]); if (L[i - 1] && L[i - 1].end > L[i].start) L[i - 1].end = L[i].start; render(lineAt(t));
+}
+addEventListener('keydown', e => {
+  if (e.code === 'Space') { e.preventDefault(); toggle(); }
+  else if (e.key === 'ArrowLeft') au.currentTime -= 2; else if (e.key === 'ArrowRight') au.currentTime += 2;
+  else if (e.key === '[') setOff(off - .05); else if (e.key === ']') setOff(off + .05);
+  else if (e.key === 'Enter') { e.preventDefault(); tapNext(); }
+  else if (e.key === 'Backspace') { const u = undo.pop(); if (u) shiftLine(u[0], -u[1]); }
+});
+const tc = t => { t = Math.max(0, t); const ms = Math.round(t * 1000), h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, s = Math.floor(ms / 1000) % 60; return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(ms % 1000).padStart(3, '0')}`; };
+function dl(name, txt) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/plain' })); a.download = name; a.click(); }
+const applied = () => L.map(l => ({ ...l, start: +(l.start + off).toFixed(3), end: +(l.end + off).toFixed(3), times: l.times.map(x => +(x + off).toFixed(3)) }));
+document.getElementById('exS').onclick = () => dl('lyrics.srt', applied().map((l, i) => `${i + 1}\n${tc(l.start)} --> ${tc(l.end)}\n${l.text}\n`).join('\n'));
+document.getElementById('exJ').onclick = () => dl('lyrics.json', JSON.stringify(applied(), null, 1));
+</script></body></html>
