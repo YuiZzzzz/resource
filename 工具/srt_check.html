@@ -79,7 +79,11 @@ addEventListener('keydown', e => {
   else if (e.key === 'Backspace') { const u = undo.pop(); if (u) shiftLine(u[0], -u[1]); }
 });
 const tc = t => { t = Math.max(0, t); const ms = Math.round(t * 1000), h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, s = Math.floor(ms / 1000) % 60; return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(ms % 1000).padStart(3, '0')}`; };
-function dl(name, txt) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/plain' })); a.download = name; a.click(); }
+let DLNS = null; if (window.claude && window.claude.use) window.claude.use('downloads').then(n => DLNS = n).catch(() => {});
+async function dl(name, txt) {
+  if (DLNS) { try { await DLNS.save({ filename: name, data: txt }); } catch (e) { console.warn(e); } return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/plain' })); a.download = name; a.click();
+}
 const applied = () => L.map(l => ({ ...l, start: +(l.start + off).toFixed(3), end: +(l.end + off).toFixed(3), times: l.times.map(x => +(x + off).toFixed(3)) }));
 document.getElementById('exS').onclick = () => dl('lyrics.srt', applied().map((l, i) => `${i + 1}\n${tc(l.start)} --> ${tc(l.end)}\n${l.text}\n`).join('\n'));
 document.getElementById('exJ').onclick = () => dl('lyrics.json', JSON.stringify(applied(), null, 1));
