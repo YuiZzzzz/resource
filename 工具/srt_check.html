@@ -31,7 +31,7 @@ button:hover{background:#2c2c2c}
   <span>整体偏移 <b id="off">+0.00s</b></span>
   <button id="m">−0.05s</button><button id="p">+0.05s</button>
   <span id="idx"></span>
-  <button id="exS">导出 SRT</button><button id="exJ">导出 JSON</button>
+  <button id="sv" style="display:none;border-color:#ff8fb1">💾 保存到工程</button><span id="svs" style="color:#8f8"></span><button id="exS">导出 SRT</button><button id="exJ">导出 JSON</button>
   <div id="help">空格 播放/暂停 · ← → 后退/前进 2 秒 · [ ] 整体偏移 ±0.05s · Enter 把<b>下一句</b>的开始卡在当前时刻（整句逐字时间一起平移） · Backspace 撤销上一次</div>
 </div>
 <audio id="au" src="__AUDIO__" preload="auto"></audio>
@@ -85,6 +85,12 @@ async function dl(name, txt) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/plain' })); a.download = name; a.click();
 }
 const applied = () => L.map(l => ({ ...l, start: +(l.start + off).toFixed(3), end: +(l.end + off).toFixed(3), times: l.times.map(x => +(x + off).toFixed(3)) }));
+let DB = null; if (window.claude && window.claude.use) window.claude.use('db').then(d => { DB = d; if (d) document.getElementById('sv').style.display = ''; }).catch(() => {});
+document.getElementById('sv').onclick = async () => {
+  const st = document.getElementById('svs'); st.textContent = '保存中…';
+  try { await DB.doc('timing/latest').set({ song: document.title.split(' · ')[0], savedAt: new Date().toISOString(), offset: off, lines: applied() }); st.textContent = '已保存 ✓ 告诉 Claude「对时好了」即可'; }
+  catch (e) { st.textContent = '保存失败，请用导出 JSON'; st.style.color = '#f88'; }
+};
 document.getElementById('exS').onclick = () => dl('lyrics.srt', applied().map((l, i) => `${i + 1}\n${tc(l.start)} --> ${tc(l.end)}\n${l.text}\n`).join('\n'));
 document.getElementById('exJ').onclick = () => dl('lyrics.json', JSON.stringify(applied(), null, 1));
 </script></body></html>
