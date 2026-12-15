@@ -1,6 +1,7 @@
 # 最终手段ParalleL · 歌词 VJ 仓库
 
-配合 Claude skill **lyric-vj-video** 使用。一首歌一个文件夹，所有东西都放在里面。
+这个仓库就是 **lyric-vj-video** skill 的完整本体：方法在 `skills/lyric-vj-video/`，审美积累在 `知识库/`，每首歌的东西在 `歌曲/`。
+Claude 里装的 lyric-vj-video 只是启动器：拉取本仓库，然后按 `skills/lyric-vj-video/SKILL.md` 执行。改流程只改这里。
 
 ```
 歌曲/<歌名>/
@@ -11,6 +12,10 @@
   03_工程/      vN/ 每一版的完整工程（src、scripts、data、README），定稿版标「_定稿」
   04_审阅/      审阅片段
   05_成片/      完整版vN/（伴奏版 + 导唱核对版）
-工具/           通用脚本：结构分析、对时、检查页、渲染
+skills/lyric-vj-video/
+  SKILL.md      总流程
+  references/   每一步的详细做法、环境安装
+  scripts/      结构分析、对时、检查页、渲染、抽帧、打包
+  assets/       检查页模板、歌曲 README 模板、renderAt 骨架
 知识库/         背景制作、文字排版、转场、配色字体的知识和参考，见 知识库/README.md
 ```

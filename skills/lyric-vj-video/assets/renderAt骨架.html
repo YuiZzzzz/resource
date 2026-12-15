@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>lyric vj</title>
+<style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}</style>
+</head><body>
+<canvas id="c" width="1920" height="1080"></canvas>
+<script>
+// 规则：所有画面都是 t 的纯函数；不用 Math.random；READY 之前不渲染。
+const W = 1920, H = 1080, ctx = document.getElementById('c').getContext('2d');
+const LINES = /*LINES*/[];            // 01_对时/lines.json：{text,start,end,times[],emph[]}
+const BPM = 120, BEAT = 60 / BPM;     // 改成本歌的 BPM；背景按 16 拍循环
+const FONT = 'MainFont';              // 可商用字体（npm @chinese-fonts）
+const IMAGES = {};                    // name -> url，放在 ../assets/
+
+// 按种子生成的伪随机，代替 Math.random
+function rand(seed) { let x = Math.sin(seed * 12.9898) * 43758.5453; return x - Math.floor(x); }
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const ease = x => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
+
+const img = {};
+window.READY = (async () => {
+  // 预加载歌词里用到的每一个字，避免渲染时字体回退
+  const chars = [...new Set(LINES.map(l => l.text).join(''))].join('');
+  await document.fonts.load(`100px "${FONT}"`, chars || 'あ');
+  await Promise.all(Object.entries(IMAGES).map(([k, u]) => new Promise((ok, ng) => {
+    const i = new Image(); i.onload = () => { img[k] = i; ok(); }; i.onerror = ng; i.src = u;
+  })));
+  await document.fonts.ready;
+  return true;
+})();
+
+function background(t) {
+  const phase = (t / (16 * BEAT)) % 1;          // 16 拍无缝循环：只用 phase，不直接用 t
+  ctx.fillStyle = '#111'; ctx.fillRect(0, 0, W, H);
+}
+
+function lyrics(t) {
+  for (const l of LINES) {
+    if (t < l.start - 0.2 || t > l.end + 0.3) continue;   // 唱完至少停留 0.3s
+    ctx.font = `96px "${FONT}"`; ctx.textBaseline = 'top';
+    let x = 160;
+    [...l.text].forEach((ch, i) => {
+      const k = ease((t - l.times[i]) / 0.15);
+      ctx.fillStyle = ['#fff', '#ff9a3c', '#ff3b4f'][l.emph[i] || 0];
+      ctx.globalAlpha = k;
+      ctx.fillText(ch, x, 160 + (1 - k) * 20);
+      x += ctx.measureText(ch).width;
+    });
+    ctx.globalAlpha = 1;
+  }
+}
+
+window.renderAt = function (t, fps = 30) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  background(t);
+  lyrics(t);
+};
+</script>
+</body></html>
